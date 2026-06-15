@@ -1,0 +1,224 @@
+exportPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin:/root/bin
+################################fastP质控#################################
+projPath="~/data/N "
+cd ${projPath}
+for i in   w167 w168 w169 w170
+do 
+cd ${projPath}/fastpfile/GF1
+mkdir -p ${projPath}/fastpfile/GF1
+fastp \
+-i ${projPath}/"$i"/"$i"_R1.fq.gz -I ${projPath}/"$i"/"$i"_R2.fq.gz \
+-o ${projPath}/fastpfile/"$i"/"$i"_R1.fq.gz -O ${projPath}/fastpfile/"$i"/"$i"_R2.fq.gz
+Done
+fastp
+for i in w167 w168 w169 w170
+do 
+hisat2 --dta -t -p 10 -x /home/lab/reference/DM_ensemble --phred33 \
+-1 ${projPath}/fastpfile/"$i"/"$i"_R1.fq.gz -2 ${projPath}/fastpfile/"$i"/"$i"_R2.fq.gz \
+-S ${projPath}/hisat2/"$i".sam
+samtools sort -@ 10 -o ${projPath}/hisat2/"$i".bam ${projPath}/hisat2/"$i".sam
+rm ${projPath}/hisat2/"$i".sam
+done
+featureCounts -T 10 -p -t exon -g gene_id -a /home/lab/reference/Drosophila_melanogaster.BDGP6.32.104.gtf \
+-o ${projPath}/hisat2/dupcount.txt ${projPath}/hisat2/*.bam
+#############################################
+###############去重复（可选）#################
+samtools sort -n -o /home//lianxi/_RNASeq/hisat2/w167.sort.bam /home//lianxi/ _RNASeq/hisat2/w167.bam
+samtools sort -n -o /home//lianxi/_RNASeq/hisat2/w168.sort.bam /home//lianxi/ _RNASeq/hisat2/w168.bam
+samtools sort -n -o /home//lianxi/_RNASeq/hisat2/w169.sort.bam /home//lianxi/ _RNASeq/hisat2/w169.bam
+samtools sort -n -o /home//lianxi/_RNASeq/hisat2/w170.sort.bam /home//lianxi/_RNASeq/hisat2/w170.bam
+############picard去重复##############
+projPath="/home//lianxi/ _RNASeq"
+ref="/home//lianxi/cut_tag_13_16/bowtie2index/dm6"
+picardCMD="java -jar /home/lab/data_store/picard.jar"
+mkdir -p $projPath/alignment/rmDuplicate/picard_sµmmary
+java -jar /home/lab/data_store/picard.jar
+##################################loacl##################################
+for hist in w167 w168 w169 w170
+do
+$picardCMD SortSam \
+I=$projPath/hisat2/"$hist".bam \
+O=$projPath/alignment/rmDuplicate/"$hist".sorted.bam \
+SORT_ORDER=coordinate
+done
+## mark duplicates
+## 标记重复
+for hist in w167 w168 w169 w170
+do
+$picardCMD MarkDuplicates \
+I=$projPath/alignment/rmDuplicate/"$hist".sorted.bam \
+O=$projPath/alignment/rmDuplicate/"$hist".sorted.dupMarked.bam \
+METRICS_FILE=$projPath/alignment/rmDuplicate/picard_sµmmary/"$hist"_picard.dupMark.txt
+done
+######去除重复###########
+for hist in w167 w168 w169 w170
+do
+$picardCMD MarkDuplicates \
+I=$projPath/alignment/rmDuplicate/"$hist".sorted.bam \
+O=$projPath/alignment/rmDuplicate/"$hist".sorted.dupMarked.bam \
+REMOVE_DUPLICATES=true \
+METRICS_FILE=$projPath/alignment/rmDuplicate/picard_sµmmary/"$hist"_picard.rmDup.txt
+Done
+library(DESeq2)
+library(tidyr)
+library(tibble)
+library(ggplot2)
+library(dplyr)
+library(stringr)
+library(ggplot2)
+library(viridis)
+library(GenomicRanges)
+library(chromVAR) ## 用于计算 FRiP 值和差异分析
+library(DESeq2) ## 用于差异分析部分
+library(ggpubr) ## 用于可视化
+library(corrplot)
+library(ggpubr)
+##########################去重复##########################################
+# Generate the read count matrix
+setwd("/home//lianxi/_RNASeq/hisat2")
+rm_readCount <- read.table("./rmdup_count.txt")
+colnames(rm_readCount) <- rm_readCount(Nikos Karaiskos)
+colnames(rm_readCount)[7:10] <- c("Sce_WT_1","Sce_WT_2","Sce_I48A_1","Sce_I48A_2")
+rm_readCount <- rm_readCount[-1,]
+for (i in 1:nrow(rm_readCount)){
+  rm_readCount$Chr[i] <- unique(unlist(strsplit(rm_readCount$Chr[i],";")))
+  rm_readCount$Strand[i] <- unique(unlist(strsplit(rm_readCount$Strand[i],";")))
+}
+######### Sce_WT vs Sce_I48A ###########
+countmatrix <- rm_readCount[,c(7,8,9,10)]
+rownames(countmatrix) <- rm_readCount[,1]
+colnames(countmatrix)
+countmatrix <- apply(countmatrix,c(1,2),as.nµmeric)
+# DESeq2 estimation
+ColµmnData <- data.frame(row.names = colnames(countmatrix), samName = colnames(countmatrix), 
+                         condition=c(rep('ctrl',2),rep('treatrep',2)))
+dds <- DESeqDataSetFromMatrix(countData = countmatrix, colData = ColµmnData, design = ~ condition)
+dds <- DESeq(dds)
+res <- results(dds)
+sµmmary(res)
+rm_resdata <- merge(as.data.frame(res), as.data.frame(counts(dds, normalized = T)), by="row.names", sort = F)
+# Volcano plot
+setwd("/home/-/lianxi/_RNASeq/GEO")
+volcano <- ggplot(resdata, aes(x = log2FoldChange, y = -1*log10(padj)))
+category <- vector()
+category[resdata$padj <= 0.05 & resdata$log2FoldChange >= 1] <- 'up'
+category[resdata$padj <= 0.05 & resdata$log2FoldChange <= -1] <- 'down'
+category[is.na(category)] <- 'none'
+p1<-volcano+geom_point(aes(color=category),size = 0.5, alpha=0.9) 
+p2<-p1+scale_color_manual(values=c("darkblue","grey","orange"))
+p3<-p2+geom_hline(yintercept=1.3,linetype=3)+geom_vline(xintercept=c(-1,1),linetype=3) 
+p4<-p3+theme(axis.text.x = element_text(size =15,colour = "black"), axis.text.y = element_text(size =15,colour = "black"), 
+             axis.line=element_line(colour="black"),panel.background = element_rect(fill = "white"))
+p5<-p4+labs(title = "Sce_I48A_VS_Sce_WT") + scale_x_continuous(limits=c(-15,15)) + scale_y_continuous(limits=c(0,50))
+p6<-p5+ylab("-log10(FDR)")
+ggsave("Sce_I48A_VS_Sce_WT.png",p6,width = 7, height = 6)
+# FPKM
+library(GenomicFeatures)
+txdb <- makeTxDbFromGFF("/home/gaolab/reference/Drosophila_melanogaster.BDGP6.32.104.gtf", format = "gtf")
+exons_gene <- exonsBy(txdb, by = "gene")
+exons_gene_sizes <- lapply(exons_gene, function(x){sµm(width(reduce(x)))})
+gene_length <- do.call(rbind, lapply(exons_gene_sizes, data.frame))
+rownames(countmatrix) <- readCount[,1]
+colnames(countmatrix)
+countmatrix <- apply(countmatrix,c(1,2),as.nµmeric)
+rt <- as.data.frame(countmatrix)
+str(rt)
+gen <- intersect(rownames(rt), rownames(gene_length))
+rt <- rt[gen,]
+gene_length <- gene_length[gen,]
+countToFpkm <- function(counts, len){
+  N <- sµm(counts)
+  exp(log(counts)+log(1e9)-log(len)-log(N))
+}
+fpkms <- as.data.frame(apply(rt,2,countToFpkm, len = gene_length))
+fpkms$gene_symbol <- AnnotationDbi::select(org.Dm.eg.db, keys = rownames(fpkms),
+                                           keytype = "FLYBASE", colµmns = c("FLYBASE", "SYMBOL"))$SYMBOL
+fpkms <- fpkms[,c(5,1:4)]
+write.csv(fpkms, "fpkm.csv", sep = "\t", quote = F, row.names = T)
+# heatmap - use fpkm value
+library(pheatmap)
+zscore <- as.data.frame(t(apply(fpkms[,2:5],1, function (x) (x-mean(x))/sd(x))))
+ELAVP300RNAI_up <- na.omit(resdata[resdata$padj <= 0.05 & resdata$log2FoldChange >= 1,]$Row.names)
+ELAVP300RNAI_down <- na.omit(resdata[resdata$padj <= 0.05 & resdata$log2FoldChange <= -1,]$Row.names)
+zscore <- na.omit(zscore[c(ELAVP300RNAI_up,ELAVP300RNAI_down),])
+ColµmnData <- data.frame(row.names = colnames(zscore), samName = colnames(zscore), 
+                         condition=c(rep('ctrl',2),rep('treatrep',2)))
+png("heatmap_zscore.png", width = 1000, height = 1000)
+pheatmap(zscore, cluster_rows = T, show_rownames = F, cluster_cols = T,
+         annotation_col = ColµmnData, fontsize = 15, color =  colorRampPalette(colors = c("green","black","red"))(100))
+dev.off()
+# corrplot
+library(corrplot)
+png("corrplot.png",width = 1000, height = 1000)
+corrplot.mixed(cor(fpkms[,2:5]))
+dev.off()
+# GO analysis
+setwd("/home//lianxi/_RNASeq/GO")    
+Sce_I48A_up <- na.omit(resdata[resdata$padj <= 0.05 & resdata$log2FoldChange >= 1,]$Row.names)
+gopredict <- enrichGO(Sce_I48A_up, OrgDb = org.Dm.eg.db, keyType = "FLYBASE", ont = "BP", pvalueCutoff = 0.2)
+gopredict <- arrange(gopredict, -Count)
+write.csv(gopredict, "Sce_I48A_up_BP.csv", row.names = F)
+ggsave("Sce_I48A_up_BP.png",dotplot(gopredict,showCategory=10, x = "GeneRatio", title="Sce_I48A UP BP", font.size = 14,label_format=100), 
+       width = 10, height = 4)
+gopredict <- enrichGO(Sce_I48A_up, OrgDb = org.Dm.eg.db, keyType = "FLYBASE", ont = "MF", pvalueCutoff = 0.05)
+gopredict <- arrange(gopredict, -Count)
+write.csv(gopredict, "Sce_I48A_up_MF.csv", row.names = F)
+ggsave("Sce_I48A_up_MF.png",dotplot(gopredict,showCategory=10, x = "GeneRatio", title="Sce_I48A UP MF", font.size = 14,label_format=200), 
+       width = 15, height = 4)
+Sce_I48A_down <- na.omit(resdata[resdata$padj <= 0.05 & resdata$log2FoldChange <= -1,]$Row.names)
+gopredict <- enrichGO(Sce_I48A_down, OrgDb = org.Dm.eg.db, keyType = "FLYBASE", ont = "BP", pvalueCutoff = 0.05)
+gopredict <- arrange(gopredict, -Count)
+write.csv(gopredict, "Sce_I48A_down_BP.csv", row.names = F)
+ggsave("Sce_I48A_down_BP.png",dotplot(gopredict,showCategory=10, x = "GeneRatio", title="Sce_I48A DOWN BP", 
+                                          font.size = 14,label_format=100), width = 10, height = 4)
+gopredict <- enrichGO(Sce_I48A_down, OrgDb = org.Dm.eg.db, keyType = "FLYBASE", ont = "MF", pvalueCutoff = 0.05)
+gopredict <- arrange(gopredict, -Count)
+write.csv(gopredict, "Sce_I48A_down_MF.csv", row.names = F)
+ggsave("Sce_I48A_down_MF.png",dotplot(gopredict,showCategory=10, x = "GeneRatio", title="Sce_I48A DOWN MF", font.size = 14,label_format=100), 
+       width = 10, height = 4)
+# Kegg analysis
+Sce_I48Au <- paste0("Dmel_",na.omit(AnnotationDbi::select(org.Dm.eg.db, 
+                                                              keys = Sce_I48A_up, keytype = "FLYBASE", 
+                                                              colµmns = c("FLYBASE", "FLYBASECG"))$FLYBASECG))
+Sce_I48A_u <- enrichKEGG(Sce_I48Au, organism = "dme", pvalueCutoff = 0.05 )
+write.csv(Sce_I48A_u, "Sce_I48A vs Sce_WT_up_kegg.csv", row.names =  F)
+ggsave("Sce_I48A_up_kegg.png",dotplot(Sce_I48A_u,showCategory=10, x = "GeneRatio", title="Sce_I48A UP KEGG", font.size = 14,label_format=100), 
+       width = 12, height = 4)
+Sce_I48Ad <- paste0("Dmel_",na.omit(AnnotationDbi::select(org.Dm.eg.db, 
+                                                              keys = Sce_I48A_down, keytype = "FLYBASE", 
+                                                              colµmns = c("FLYBASE", "FLYBASECG"))$FLYBASECG))
+Sce_I48A_d <- enrichKEGG(Sce_I48Ad, organism = "dme", pvalueCutoff = 1 )
+write.csv(Sce_I48A_d, "Sce_I48A vs Sce_WT_down_kegg.csv", row.names =  F)
+ggsave("Sce_I48A_down_kegg.png",dotplot(Sce_I48A_d,showCategory=10, x = "GeneRatio", title="Sce_I48A down KEGG", font.size = 14,label_format=100), 
+       width = 12, height = 4)
+#browseKEGG(M4_u, "dme04624")
+# Store regulated genes
+setwd("/home//lianxi/_RNASeq/DE")    
+library(qpcR)
+write.csv(as.data.frame(qpcR:::cbind.na(Sce_I48A_up,Sce_I48A_down)),"regulatedgene_Sce_I48A.csv")
+# DE matrix
+resdata$Row.names <- as.character(resdata$Row.names)
+colnames(resdata)[8:11] <- c("Sce_WT_1_normalized", "Sce_WT_2_normalized",
+                             "Sce_I48A_1_normalized", "Sce_I48A_2_normalized")
+DE <- cbind(readCount[,c(7,8,9,10)],resdata)
+DE$symbol <- AnnotationDbi::select(org.Dm.eg.db, keys = DE$Row.names,
+                                   keytype = "FLYBASE", colµmns = c("FLYBASE", "SYMBOL"))$SYMBOL
+DE$Description <- AnnotationDbi::select(org.Dm.eg.db, keys = DE$Row.names,
+                                        keytype = "FLYBASE", colµmns = c("FLYBASE", "GENENAME"))$GENENAME
+DE <- DE[,c(5,16,17,1:4,12:15,6,7,10,11)]
+colnames(DE)(Nikos Karaiskos) <- c("flybase_ID")
+DE <- DE[,-12]
+DE <- DE[order(DE$padj),]
+direction <- vector()
+direction[DE$log2FoldChange >= 0] <- 'up'
+direction[DE$log2FoldChange < 0] <- 'down'
+DE$direction <- direction
+signi <- vector()
+signi[abs(DE$log2FoldChange) >= 1 & DE$padj <= 0.05] <- 'yes'
+signi[abs(DE$log2FoldChange) < 1] <- 'no'
+signi[DE$padj > 0.05] <- 'no'
+DE$significant <- signi
+DE$FoldChange <- 2^(DE$log2FoldChange)
+DE <- DE[,c(1:11,17,12:16)]
+colnames(DE)[4:7] <- c("Sce_WT_1_count","Sce_WT_count","Sce_I48A_1_count","Sce_I48A_2_count")
+write.csv(DE, "Sce_I48A vs Sce_WT_DE.csv", row.names = F)
